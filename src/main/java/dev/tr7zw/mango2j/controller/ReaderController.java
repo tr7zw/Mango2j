@@ -22,17 +22,19 @@ public class ReaderController {
     private final ChapterRepository chapterRepo;
     private final ChapterEmbeddingRepository chapterEmbeddingRepo;
     private final MoveTargetService moveTargetService;
+    private final ViewCache viewCache;
     private StatusUtil statusUtil;
 
     @Autowired
     public ReaderController(FileService fileService, TitleRepository titleRepo, ChapterRepository chapterRepo,
                             ChapterEmbeddingRepository chapterEmbeddingRepo, MoveTargetService moveTargetService,
-                            StatusUtil statusUtil) {
+                            ViewCache viewCache, StatusUtil statusUtil) {
         this.fileService = fileService;
         this.titleRepo = titleRepo;
         this.chapterRepo = chapterRepo;
         this.chapterEmbeddingRepo = chapterEmbeddingRepo;
         this.moveTargetService = moveTargetService;
+        this.viewCache = viewCache;
         this.statusUtil = statusUtil;
     }
 
@@ -41,9 +43,11 @@ public class ReaderController {
         // Add necessary attributes to the model
         model.addAttribute("mode", "continuous");
         Chapter chapter = chapterRepo.getReferenceById(id);
-        chapter.setViews((chapter.getViews() == null ? 0 : chapter.getViews()) + 1);
-        chapter.setLastView(Instant.now());
-        chapterRepo.save(chapter);
+        if (viewCache.tryCountView(id)) {
+            chapter.setViews((chapter.getViews() == null ? 0 : chapter.getViews()) + 1);
+            chapter.setLastView(Instant.now());
+            chapterRepo.save(chapter);
+        }
         Title title = titleRepo.findByFullPath(chapter.getPath());
         try (ChapterWrapper chapterWrapper = fileService.getChapterWrapper(new File(chapter.getFullPath()).toPath())) {
             model.addAttribute("items", chapterWrapper.getFilesTyped());
