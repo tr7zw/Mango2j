@@ -19,7 +19,7 @@
       <!-- Images -->
       <div th:each="item : ${items}" class="w-full max-w-4xl">
         <img th:if="${item.type == 'IMG'}" th:src="'/image/' + ${entryid} + '/' + ${item.id}" class="w-full h-auto object-cover" />
-        <video th:if="${item.type == 'VIDEO'}" class="w-full h-auto object-cover" controls preload="none" playsinline
+        <video th:if="${item.type == 'VIDEO'}" class="w-full h-auto object-cover" controls preload="metadata" playsinline
                th:attr="data-src='/video/' + ${entryid} + '/' + ${item.id}"></video>
       </div>
 
