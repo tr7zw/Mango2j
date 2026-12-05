@@ -17,6 +17,8 @@ public interface InternalTaskRepository extends JpaRepository<InternalTask, Long
 
     List<InternalTask> findByStatusInOrderByIdDesc(List<InternalTaskStatus> status);
 
+    long countByStatus(InternalTaskStatus status);
+
     @Transactional
     void deleteByInternalTaskTrue();
 }

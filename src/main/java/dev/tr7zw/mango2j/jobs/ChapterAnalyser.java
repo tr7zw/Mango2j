@@ -42,7 +42,7 @@ public class ChapterAnalyser implements DisposableBean {
     }
 
     public int getPlannedCount() {
-        return chapterRepo.findAll().size();
+        return (int) chapterRepo.count();
     }
 
     public void executeLongRunningTask(JobProgressListener listener) {
@@ -112,12 +112,10 @@ public class ChapterAnalyser implements DisposableBean {
                     }
                 }
 
-                boolean hasEmbedding = chapterEmbeddingRepo.findByChapterId(chapter.getId())
-                        .map(ChapterEmbedding::getVectorBytes)
-                        .filter(bytes -> bytes != null && bytes.length > 0)
-                        .isPresent();
+                ChapterEmbedding existing = chapterEmbeddingRepo.findByChapterId(chapter.getId()).orElse(null);
+                boolean hasEmbedding = existing != null && existing.getVectorBytes() != null && existing.getVectorBytes().length > 0;
                 if (updated || !hasEmbedding) {
-                    ChapterEmbedding embedding = chapterEmbeddingRepo.findByChapterId(chapter.getId()).orElseGet(ChapterEmbedding::new);
+                    ChapterEmbedding embedding = existing != null ? existing : new ChapterEmbedding();
                     embedding.setChapter(chapter);
                     byte[] vectorData = EmbeddingSearchUtil.toBytes(embeddingModelService.embed(chapter.getDescription()));
                     embedding.setVectorBytes(vectorData);

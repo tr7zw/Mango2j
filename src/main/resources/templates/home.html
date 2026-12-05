@@ -33,6 +33,14 @@
                         <a th:href="@{/search}" class="bg-surface-container-high/50 backdrop-blur-md border border-outline-variant/20 text-on-surface px-8 py-3 rounded-md font-headline font-bold hover:bg-surface-container-highest transition-colors">
                             SEARCH
                         </a>
+                        <a th:href="@{/lucky/viewed}" class="bg-surface-container-high/50 backdrop-blur-md border border-outline-variant/20 text-on-surface px-8 py-3 rounded-md font-headline font-bold hover:bg-surface-container-highest transition-colors flex items-center gap-2" title="Opens a random chapter with at least 1 view - the longer ago it was last read, the more likely it gets picked">
+                            <span class="material-symbols-outlined">grade</span>
+                            I'M FEELING UNLUCKY
+                        </a>
+                        <a th:href="@{/lucky/unviewed}" class="bg-surface-container-high/50 backdrop-blur-md border border-outline-variant/20 text-on-surface px-8 py-3 rounded-md font-headline font-bold hover:bg-surface-container-highest transition-colors flex items-center gap-2" title="Opens a random chapter with 0 views">
+                            <span class="material-symbols-outlined">explore</span>
+                            I'M FEELING LUCKY
+                        </a>
                     </div>
                 </div>
             </div>

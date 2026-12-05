@@ -12,6 +12,13 @@ public interface ChapterRepository extends JpaRepository<Chapter, Integer>, JpaS
     boolean existsByPathAndName(String path, String name);
     boolean existsByFullPath(String fullPath);
     List<Chapter> findByThumbnailIsNull();
+    long countByThumbnailIsNull();
+
+    @Query("SELECT new dev.tr7zw.mango2j.db.ChapterThumbRef(c.id, c.path) FROM Chapter c WHERE c.thumbnail IS NOT NULL")
+    List<ChapterThumbRef> findThumbRefs();
+
+    @Query("SELECT new dev.tr7zw.mango2j.db.ChapterRef(c.id, c.fullPath, c.path, c.pageCount) FROM Chapter c")
+    List<ChapterRef> findAllChapterRefs();
     List<Chapter> findTop100ByOrderByIdDesc();
     @Query("SELECT c FROM Chapter c " +
             "WHERE c.pageCount IS NOT NULL " +
@@ -25,6 +32,12 @@ public interface ChapterRepository extends JpaRepository<Chapter, Integer>, JpaS
     List<Chapter> findTop100ByOrderByViewsDesc();
     List<Chapter> findTop100ByOrderByViewsAscIdDesc();
     List<Chapter> findByNameContainingOrDescriptionContaining(String name, String description);
+
+    @Query("SELECT new dev.tr7zw.mango2j.db.ChapterViewRef(c.id, c.lastView) FROM Chapter c WHERE c.views > 0")
+    List<ChapterViewRef> findViewedChapterRefs();
+
+    @Query("SELECT c.id FROM Chapter c WHERE c.views IS NULL OR c.views = 0")
+    List<Integer> findUnviewedChapterIds();
 
     static Specification<Chapter> descriptionMatches(String search) {
         return (root, query, cb) -> {

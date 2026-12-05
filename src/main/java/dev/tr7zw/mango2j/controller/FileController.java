@@ -11,6 +11,9 @@ import org.springframework.web.bind.annotation.*;
 import java.io.*;
 import java.nio.channels.Channels;
 import java.nio.channels.WritableByteChannel;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 
 @Controller
 public class FileController {
@@ -27,7 +30,9 @@ public class FileController {
     }
 
     @GetMapping("/image/{chapter}/{id}")
-    public void getImage(@PathVariable Integer chapter, @PathVariable Integer id, HttpServletResponse response) throws Exception {
+    public void getImage(@PathVariable Integer chapter, @PathVariable Integer id,
+                         @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch,
+                         HttpServletResponse response) throws Exception {
         Chapter ch = chapterRepo.getReferenceById(chapter);
         try (ChapterWrapper chapterWrapper = fileService.getChapterWrapper(new File(ch.getFullPath()).toPath())) {
             if (!chapterWrapper.hasFile(id)) {
@@ -36,6 +41,13 @@ public class FileController {
             }
             response.setContentType(mediaTypeFor(chapterWrapper.getFileType(id)).toString());
             long length = chapterWrapper.getFileLength(id);
+            String etag = imageETag(ch, chapterWrapper, id, length);
+            if (etagMatches(ifNoneMatch, etag)) {
+                // Content unchanged since the client's last fetch: skip the transfer entirely
+                response.setStatus(HttpServletResponse.SC_NOT_MODIFIED);
+                return;
+            }
+            response.setHeader("ETag", etag);
             if (length >= 0) {
                 response.setContentLengthLong(length);
             }
@@ -44,6 +56,38 @@ public class FileController {
                 in.transferTo(response.getOutputStream());
             }
         }
+    }
+
+    private String imageETag(Chapter ch, ChapterWrapper wrapper, int id, long length) {
+        Long mtime = null;
+        try {
+            File file = wrapper.resolveFile(id);
+            if (file != null && file.isFile()) {
+                mtime = file.lastModified();
+            }
+        } catch (IOException ignored) {
+            // resolveFile may fail for archive-backed chapters; fall back to wrapper mtime
+        }
+        if (mtime == null && wrapper.getLastModified() != null) {
+            mtime = wrapper.getLastModified().toEpochMilli();
+        }
+        return "\"" + ch.getId() + "-" + (mtime == null ? 0 : mtime) + "-" + length + "\"";
+    }
+
+    private static boolean etagMatches(String ifNoneMatch, String etag) {
+        if (ifNoneMatch == null || ifNoneMatch.isBlank()) {
+            return false;
+        }
+        for (String candidate : ifNoneMatch.split(",")) {
+            String value = candidate.trim();
+            if (value.startsWith("W/")) {
+                value = value.substring(2);
+            }
+            if (value.equals(etag) || value.equals("*")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -159,17 +203,32 @@ public class FileController {
     }
 
     @GetMapping("/thumbnail/{id}")
-    public ResponseEntity<byte[]> getThumbnail(@PathVariable Integer id) throws IOException {
+    public ResponseEntity<byte[]> getThumbnail(@PathVariable Integer id,
+                                               @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) throws IOException {
         Chapter ch = chapterRepo.getReferenceById(id);
-        if (ch.getThumbnail() == null) {
+        byte[] thumbnail = ch.getThumbnail();
+        if (thumbnail == null) {
             return new ResponseEntity<>(null, new HttpHeaders(), HttpStatus.NOT_FOUND);
         }
-        // Wrap the byte array in a ByteArrayResource
+        // Content-hash ETag: always correct, turns repeat thumbnail fetches into tiny 304s
+        String etag = "\"" + HexFormat.of().formatHex(md5(thumbnail)) + "\"";
+        if (etagMatches(ifNoneMatch, etag)) {
+            return ResponseEntity.status(HttpStatus.NOT_MODIFIED).build();
+        }
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType("image/webp"));
-        headers.setContentLength(ch.getThumbnail().length);
+        headers.setETag(etag);
+        headers.setContentLength(thumbnail.length);
 
-        return new ResponseEntity<>(ch.getThumbnail(), headers, HttpStatus.OK);
+        return new ResponseEntity<>(thumbnail, headers, HttpStatus.OK);
+    }
+
+    private static byte[] md5(byte[] data) {
+        try {
+            return MessageDigest.getInstance("MD5").digest(data);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("MD5 unavailable", e);
+        }
     }
 
     private MediaType mediaTypeFor(String type) {

@@ -4,7 +4,10 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 import dev.tr7zw.mango2j.db.Chapter;
 import dev.tr7zw.mango2j.db.ChapterEmbedding;
@@ -112,6 +115,8 @@ public class EmbeddingSearchUtil {
             return List.of();
         }
 
+        Map<Integer, byte[]> vectorBytesByChapterId = loadVectorBytes(chapters, chapterEmbeddingRepo);
+
         List<ChapterScore> scored = new ArrayList<>();
         for (Chapter chapter : chapters) {
             if (chapter == null) {
@@ -120,12 +125,7 @@ public class EmbeddingSearchUtil {
             if (excludedChapterId != null && excludedChapterId.equals(chapter.getId())) {
                 continue;
             }
-            byte[] candidateData = null;
-            if (chapterEmbeddingRepo != null) {
-                candidateData = chapterEmbeddingRepo.findByChapterId(chapter.getId())
-                        .map(ChapterEmbedding::getVectorBytes)
-                        .orElse(null);
-            }
+            byte[] candidateData = vectorBytesByChapterId.get(chapter.getId());
             float[] candidateVector = fromBytes(candidateData);
             double similarity = cosineSimilarity(queryVector, candidateVector);
             if (similarity >= minSimilarity) {
@@ -137,6 +137,35 @@ public class EmbeddingSearchUtil {
                 .sorted(Comparator.comparingDouble(ChapterScore::similarity).reversed())
                 .limit(limit)
                 .toList();
+    }
+
+    private static Map<Integer, byte[]> loadVectorBytes(List<Chapter> chapters, ChapterEmbeddingRepository chapterEmbeddingRepo) {
+        if (chapterEmbeddingRepo == null) {
+            return Map.of();
+        }
+        List<Integer> chapterIds = chapters.stream()
+                .filter(Objects::nonNull)
+                .map(Chapter::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (chapterIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Integer, byte[]> result = new HashMap<>();
+        final int chunkSize = 500;
+        for (int start = 0; start < chapterIds.size(); start += chunkSize) {
+            List<Integer> chunk = chapterIds.subList(start, Math.min(chapterIds.size(), start + chunkSize));
+            for (ChapterEmbedding embedding : chapterEmbeddingRepo.findByChapterIdIn(chunk)) {
+                Chapter ref = embedding.getChapter();
+                Integer chapterId = ref != null ? ref.getId() : null;
+                byte[] vectorBytes = embedding.getVectorBytes();
+                if (chapterId != null && vectorBytes != null && vectorBytes.length > 0) {
+                    result.put(chapterId, vectorBytes);
+                }
+            }
+        }
+        return result;
     }
 
     public record ChapterScore(Chapter chapter, double similarity) {

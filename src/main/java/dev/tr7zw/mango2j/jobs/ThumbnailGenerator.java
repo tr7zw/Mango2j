@@ -54,9 +54,9 @@ public class ThumbnailGenerator implements DisposableBean {
 
     public int getPlannedCount() {
         if (refreshImages) {
-            return chapterRepo.findAll().size();
+            return (int) chapterRepo.count();
         }
-        return chapterRepo.findByThumbnailIsNull().size();
+        return (int) chapterRepo.countByThumbnailIsNull();
     }
 
     public void executeLongRunningTask(JobProgressListener listener) {
