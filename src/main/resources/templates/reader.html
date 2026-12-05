@@ -19,9 +19,8 @@
       <!-- Images -->
       <div th:each="item : ${items}" class="w-full max-w-4xl">
         <img th:if="${item.type == 'IMG'}" th:src="'/image/' + ${entryid} + '/' + ${item.id}" class="w-full h-auto object-cover" />
-        <video th:if="${item.type == 'VIDEO'}" class="w-full h-auto object-cover" controls>
-          <source th:src="'/image/' + ${entryid} + '/' + ${item.id}" type="video/mp4">
-        </video>
+        <video th:if="${item.type == 'VIDEO'}" class="w-full h-auto object-cover" controls preload="none" playsinline
+               th:attr="data-src='/video/' + ${entryid} + '/' + ${item.id}"></video>
       </div>
 
       <!-- Chapter End Section -->
@@ -93,6 +92,22 @@
       const entryId = [[${entryid}]];
       const deleteUrl = [[${delete_url}]];
       const moveTargets = [[${moveTargets}]];
+
+      // Lazy-load videos: only attach src when scrolled near the viewport and
+      // pause them when scrolled away, so long chapters don't eat client memory/CPU.
+      const videoObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const video = entry.target;
+          if (entry.isIntersecting) {
+            if (!video.src) {
+              video.src = video.dataset.src;
+            }
+          } else if (!video.paused) {
+            video.pause();
+          }
+        }
+      }, { rootMargin: '600px 0px' });
+      document.querySelectorAll('video[data-src]').forEach(v => videoObserver.observe(v));
 
       function openDeleteDialog() {
         document.getElementById('delete-dialog').classList.remove('hidden');

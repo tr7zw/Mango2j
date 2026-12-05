@@ -2,16 +2,20 @@ package dev.tr7zw.mango2j.controller;
 
 import dev.tr7zw.mango2j.db.*;
 import dev.tr7zw.mango2j.service.*;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.*;
-import org.springframework.core.io.*;
 import org.springframework.http.*;
 import org.springframework.stereotype.*;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.*;
+import java.nio.channels.Channels;
+import java.nio.channels.WritableByteChannel;
 
 @Controller
 public class FileController {
+
+    private static final long STREAM_CHUNK = 1024 * 1024;
 
     private final FileService fileService;
     private final ChapterRepository chapterRepo;
@@ -23,82 +27,176 @@ public class FileController {
     }
 
     @GetMapping("/image/{chapter}/{id}")
-    public ResponseEntity<ByteArrayResource> getImage(@PathVariable Integer chapter, @PathVariable Integer id) {
+    public void getImage(@PathVariable Integer chapter, @PathVariable Integer id, HttpServletResponse response) throws Exception {
         Chapter ch = chapterRepo.getReferenceById(chapter);
         try (ChapterWrapper chapterWrapper = fileService.getChapterWrapper(new File(ch.getFullPath()).toPath())) {
-            // Load your image file into a byte array
             if (!chapterWrapper.hasFile(id)) {
-                return new ResponseEntity<>(null, new HttpHeaders(), HttpStatus.NOT_FOUND);
+                response.sendError(HttpServletResponse.SC_NOT_FOUND);
+                return;
             }
-//        if(id.toLowerCase().endsWith(".png") || id.toLowerCase().endsWith(".jpg") || id.toLowerCase().endsWith(".jpeg")) {
-//            try {
-//                BufferedImage img = ImageIO.read(chapterWrapper.getInputStream(id));
-//                ByteArrayOutputStream byteBuffer = new ByteArrayOutputStream();
-//                WebpUtil.writeAsWebp(new MemoryCacheImageOutputStream(byteBuffer), img);
-//                // Wrap the byte array in a ByteArrayResource
-//                ByteArrayResource resource = new ByteArrayResource(byteBuffer.toByteArray());
-//
-//                // Set the headers
-//                HttpHeaders headers = new HttpHeaders();
-//                headers.setContentType(MediaType.parseMediaType("image/webp"));
-//                headers.setContentLength(byteBuffer.size());
-//
-//                // Return ResponseEntity with the image bytes and headers
-//                return new ResponseEntity<>(resource, headers, HttpStatus.OK);
-//            }catch (Exception e) {
-//                e.printStackTrace();
-//            }
-//        }
-            byte[] imageBytes = chapterWrapper.getBytes(id);
+            response.setContentType(mediaTypeFor(chapterWrapper.getFileType(id)).toString());
+            long length = chapterWrapper.getFileLength(id);
+            if (length >= 0) {
+                response.setContentLengthLong(length);
+            }
+            // Stream straight to the response instead of buffering the whole file in heap
+            try (InputStream in = chapterWrapper.getInputStream(id)) {
+                in.transferTo(response.getOutputStream());
+            }
+        }
+    }
 
-            // Wrap the byte array in a ByteArrayResource
-            ByteArrayResource resource = new ByteArrayResource(imageBytes);
+    /**
+     * Streams video files with full HTTP Range support so browsers can seek
+     * without re-downloading and only buffer what they actually play.
+     */
+    @GetMapping("/video/{chapter}/{id}")
+    public void getVideo(@PathVariable Integer chapter, @PathVariable Integer id,
+                         @RequestHeader(value = "Range", required = false) String rangeHeader,
+                         HttpServletResponse response) throws Exception {
+        Chapter ch = chapterRepo.getReferenceById(chapter);
+        try (ChapterWrapper chapterWrapper = fileService.getChapterWrapper(new File(ch.getFullPath()).toPath())) {
+            if (!chapterWrapper.hasFile(id)) {
+                response.sendError(HttpServletResponse.SC_NOT_FOUND);
+                return;
+            }
+            MediaType mediaType = videoMediaType(chapterWrapper.getFileType(id));
+            if (mediaType != null) {
+                response.setContentType(mediaType.toString());
+            }
+            response.setHeader("Accept-Ranges", "bytes");
 
-            // Set the headers
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(getMediaType(chapterWrapper.getFileType(id)));
-            headers.setContentLength(imageBytes.length);
+            File file = chapterWrapper.resolveFile(id);
+            if (file != null && file.isFile() && file.length() > 0) {
+                serveRange(file, rangeHeader, response);
+            } else {
+                // Archive entry: not randomly accessible, stream sequentially
+                long length = chapterWrapper.getFileLength(id);
+                if (length >= 0) {
+                    response.setContentLengthLong(length);
+                }
+                try (InputStream in = chapterWrapper.getInputStream(id)) {
+                    in.transferTo(response.getOutputStream());
+                } catch (IOException e) {
+                    // Client aborted playback, nothing to do
+                }
+            }
+        }
+    }
 
-            // Return ResponseEntity with the image bytes and headers
-            return new ResponseEntity<>(resource, headers, HttpStatus.OK);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+    /**
+     * Serves a file honoring a single "bytes=..." Range header (206 Partial Content),
+     * streaming from a RandomAccessFile without buffering the file into memory.
+     */
+    private void serveRange(File file, String rangeHeader, HttpServletResponse response) throws IOException {
+        long length = file.length();
+        long start = 0;
+        long end = length - 1;
+        boolean partial = false;
+
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            String spec = rangeHeader.substring("bytes=".length());
+            // Ignore multi-range requests, only the first range matters for media playback
+            int comma = spec.indexOf(',');
+            if (comma >= 0) {
+                spec = spec.substring(0, comma);
+            }
+            spec = spec.trim();
+            try {
+                if (spec.startsWith("-")) {
+                    long suffix = Long.parseLong(spec.substring(1));
+                    if (suffix > 0) {
+                        start = Math.max(0, length - suffix);
+                        end = length - 1;
+                        partial = true;
+                    }
+                } else {
+                    int dash = spec.indexOf('-');
+                    start = Long.parseLong(dash >= 0 ? spec.substring(0, dash) : spec);
+                    end = dash >= 0 && spec.length() > dash + 1 ? Long.parseLong(spec.substring(dash + 1)) : length - 1;
+                    if (start < 0) {
+                        start = 0;
+                    }
+                    if (end >= length) {
+                        end = length - 1;
+                    }
+                    partial = true;
+                }
+            } catch (NumberFormatException e) {
+                // Malformed Range header: fall back to the full file
+                partial = false;
+                start = 0;
+                end = length - 1;
+            }
+            if (start > end || start >= length) {
+                response.setStatus(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE.value());
+                response.setHeader("Content-Range", "bytes */" + length);
+                return;
+            }
+        }
+
+        if (partial) {
+            response.setStatus(HttpStatus.PARTIAL_CONTENT.value());
+            response.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + length);
+        }
+        response.setContentLengthLong(end - start + 1);
+
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r");
+             WritableByteChannel out = Channels.newChannel(response.getOutputStream())) {
+            long remaining = end - start + 1;
+            long pos = 0;
+            while (pos < remaining) {
+                long want = Math.min(STREAM_CHUNK, remaining - pos);
+                long transferred = raf.getChannel().transferTo(start + pos, want, out);
+                if (transferred <= 0) {
+                    break; // Client disconnected
+                }
+                pos += transferred;
+            }
+        } catch (IOException e) {
+            // Client aborted playback / connection reset, nothing to do
         }
     }
 
     @GetMapping("/thumbnail/{id}")
-    public ResponseEntity<ByteArrayResource> getThumbnail(@PathVariable Integer id) throws IOException {
+    public ResponseEntity<byte[]> getThumbnail(@PathVariable Integer id) throws IOException {
         Chapter ch = chapterRepo.getReferenceById(id);
         if (ch.getThumbnail() == null) {
             return new ResponseEntity<>(null, new HttpHeaders(), HttpStatus.NOT_FOUND);
         }
         // Wrap the byte array in a ByteArrayResource
-        ByteArrayResource resource = new ByteArrayResource(ch.getThumbnail());
-
-        // Set the headers
         HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(getMediaType("webp"));
+        headers.setContentType(MediaType.parseMediaType("image/webp"));
         headers.setContentLength(ch.getThumbnail().length);
 
-        // Return ResponseEntity with the image bytes and headers
-        return new ResponseEntity<>(resource, headers, HttpStatus.OK);
+        return new ResponseEntity<>(ch.getThumbnail(), headers, HttpStatus.OK);
     }
 
-    private MediaType getMediaType(String type) {
+    private MediaType mediaTypeFor(String type) {
+        if (type == null) {
+            return MediaType.IMAGE_PNG;
+        }
         return switch (type) {
-            case "gif":
-                yield MediaType.IMAGE_GIF;
-            case "png":
-                yield MediaType.IMAGE_PNG;
-            case "webp":
-                yield MediaType.parseMediaType("image/webp");
-            case "jpeg":
-            case "jpg":
-                yield MediaType.IMAGE_JPEG;
-            case "jxl":
-                yield MediaType.parseMediaType("image/jxl");
-            default:
-                yield MediaType.IMAGE_PNG;
+            case "gif" -> MediaType.IMAGE_GIF;
+            case "png" -> MediaType.IMAGE_PNG;
+            case "webp" -> MediaType.parseMediaType("image/webp");
+            case "jpeg", "jpg" -> MediaType.IMAGE_JPEG;
+            case "jxl" -> MediaType.parseMediaType("image/jxl");
+            default -> MediaType.IMAGE_PNG;
+        };
+    }
+
+    private MediaType videoMediaType(String type) {
+        if (type == null) {
+            return null;
+        }
+        return switch (type) {
+            case "mp4", "m4v", "mov" -> MediaType.parseMediaType("video/mp4");
+            case "webm" -> MediaType.parseMediaType("video/webm");
+            case "mkv" -> MediaType.parseMediaType("video/x-matroska");
+            case "avi" -> MediaType.parseMediaType("video/x-msvideo");
+            case "wmv" -> MediaType.parseMediaType("video/x-ms-asf");
+            default -> null;
         };
     }
 }
