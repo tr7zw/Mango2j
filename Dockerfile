@@ -1,7 +1,7 @@
 FROM eclipse-temurin:21-jre
 
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends libjxl-tools \
+	&& apt-get install -y --no-install-recommends libjxl-tools ffmpeg \
 	&& rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace

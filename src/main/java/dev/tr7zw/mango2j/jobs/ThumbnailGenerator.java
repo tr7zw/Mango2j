@@ -3,6 +3,8 @@ package dev.tr7zw.mango2j.jobs;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.*;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -14,6 +16,7 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
 import lombok.*;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import dev.tr7zw.mango2j.db.Chapter;
@@ -21,6 +24,7 @@ import dev.tr7zw.mango2j.db.ChapterRepository;
 import dev.tr7zw.mango2j.service.ChapterWrapper;
 import dev.tr7zw.mango2j.service.FileService;
 import dev.tr7zw.mango2j.util.JxlUtil;
+import dev.tr7zw.mango2j.util.VideoFrameUtil;
 import dev.tr7zw.mango2j.util.WebpUtil;
 import lombok.extern.java.Log;
 import net.coobird.thumbnailator.Thumbnails;
@@ -35,6 +39,8 @@ public class ThumbnailGenerator implements DisposableBean {
     private ChapterRepository chapterRepo;
     @Autowired
     private FileService fileService;
+    @Value("${mango.ffmpeg:ffmpeg}")
+    private String ffmpegPath;
     private final Lock lock = new ReentrantLock();
     @Getter
     private boolean isRunning = false;
@@ -92,27 +98,37 @@ public class ThumbnailGenerator implements DisposableBean {
             if (cancel)
                 return;
             try (ChapterWrapper chapterWrapper = fileService.getChapterWrapper(new File(chapter.getFullPath()).toPath())) {
-                int id = 0;
-                for(int i = 0; i < chapterWrapper.getFiles() && i < 10; i++) {
-                    String type = chapterWrapper.getFileType(i);
-                    if (type != null && !type.startsWith("txt")) {
-                        id = i;
-                        break;
+                int imageId = -1;
+                int videoId = -1;
+                List<ChapterWrapper.Entry> entries = chapterWrapper.getFilesTyped();
+                for(int i = 0; i < entries.size() && i < 10; i++) {
+                    String type = entries.get(i).type();
+                    if (type == null || "TXT".equals(type) || "IGNORE".equals(type)) {
+                        continue;
                     }
-                }
-                if (!chapterWrapper.hasFile(id)) {
-                    log.info("No images in file " + chapter.getFullPath());
-                    continue;
+                    if ("VIDEO".equals(type)) {
+                        if (videoId < 0) {
+                            videoId = i;
+                        }
+                        continue;
+                    }
+                    imageId = i;
+                    break;
                 }
                 BufferedImage image = null;
-                if ("jxl".equals(chapterWrapper.getFileType(id))) {
-                    image = ImageIO.read(JxlUtil.jxlToPng(chapterWrapper.getInputStream(id)));
-                } else {
-                    image = ImageIO.read(chapterWrapper.getInputStream(id));
+                if (imageId >= 0) {
+                    if ("jxl".equals(chapterWrapper.getFileType(imageId))) {
+                        image = ImageIO.read(JxlUtil.jxlToPng(chapterWrapper.getInputStream(imageId)));
+                    } else {
+                        image = ImageIO.read(chapterWrapper.getInputStream(imageId));
+                    }
+                } else if (videoId >= 0) {
+                    // Chapter only contains videos: extract the first frame as thumbnail
+                    image = extractVideoFrame(chapterWrapper, videoId, chapter.getFullPath());
                 }
                 if (image == null) {
-                    log.info("Got null for image " + id + "(" + chapterWrapper.getFileType(id) + ") in file "
-                            + chapter.getFullPath());
+                    log.info("No thumbnail for " + chapter.getFullPath() + " (imageId=" + imageId + ", videoId="
+                            + videoId + ")");
                     continue;
                 }
                 BufferedImage thumbnail = Thumbnails.of(image).height(600).asBufferedImage();
@@ -128,6 +144,37 @@ public class ThumbnailGenerator implements DisposableBean {
                 if (listener != null) {
                     listener.onProgress(current, total, "Generating thumbnails");
                 }
+            }
+        }
+    }
+
+    /**
+     * Extracts the first frame of a video entry as a thumbnail source.
+     * Archive chapters are extracted to a temp file first, because ffmpeg
+     * needs a seekable input.
+     */
+    private BufferedImage extractVideoFrame(ChapterWrapper chapterWrapper, int id, String chapterPath) {
+        File tmp = null;
+        try {
+            File file = chapterWrapper.resolveFile(id);
+            if (file == null) {
+                tmp = File.createTempFile("mango-video", "." + chapterWrapper.getFileType(id));
+                try (InputStream in = chapterWrapper.getInputStream(id)) {
+                    in.transferTo(new FileOutputStream(tmp));
+                }
+                file = tmp;
+            }
+            BufferedImage frame = VideoFrameUtil.firstFrame(file, ffmpegPath);
+            if (frame == null) {
+                log.info("Could not extract video frame for " + id + " in file " + chapterPath);
+            }
+            return frame;
+        } catch (Exception ex) {
+            log.log(Level.WARNING, "Error extracting video frame from " + chapterPath, ex);
+            return null;
+        } finally {
+            if (tmp != null) {
+                tmp.delete();
             }
         }
     }
