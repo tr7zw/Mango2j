@@ -26,6 +26,12 @@ public interface ChapterRepository extends JpaRepository<Chapter, Integer>, JpaS
     List<Chapter> findTop100ByOrderByViewsAscIdDesc();
     List<Chapter> findByNameContainingOrDescriptionContaining(String name, String description);
 
+    @Query("SELECT new dev.tr7zw.mango2j.db.ChapterViewRef(c.id, c.lastView) FROM Chapter c WHERE c.views > 0")
+    List<ChapterViewRef> findViewedChapterRefs();
+
+    @Query("SELECT c.id FROM Chapter c WHERE c.views IS NULL OR c.views = 0")
+    List<Integer> findUnviewedChapterIds();
+
     static Specification<Chapter> descriptionMatches(String search) {
         return (root, query, cb) -> {
             if (search == null || search.isBlank()) {

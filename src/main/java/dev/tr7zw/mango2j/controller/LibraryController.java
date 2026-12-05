@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 import java.io.*;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.stream.*;
 
 @Controller
@@ -248,6 +249,49 @@ public class LibraryController {
         model.addAttribute("name", "Least Viewed");
         // Return the name of the Thymeleaf template without the extension
         return "viewcount";
+    }
+
+    @GetMapping("/lucky/viewed")
+    public String luckyViewed() {
+        Integer id = pickWeightedByLastViewAge(chapterRepo.findViewedChapterRefs());
+        if (id == null) {
+            return "redirect:/";
+        }
+        return "redirect:/reader/" + id;
+    }
+
+    @GetMapping("/lucky/unviewed")
+    public String luckyUnviewed() {
+        List<Integer> ids = chapterRepo.findUnviewedChapterIds();
+        if (ids.isEmpty()) {
+            return "redirect:/";
+        }
+        return "redirect:/reader/" + ids.get(ThreadLocalRandom.current().nextInt(ids.size()));
+    }
+
+    // Weighted random pick: weight = 1 + age in days of the last view, so chapters
+    // that were read longest ago are the most likely to be picked.
+    private Integer pickWeightedByLastViewAge(List<ChapterViewRef> chapters) {
+        if (chapters == null || chapters.isEmpty()) {
+            return null;
+        }
+        Instant now = Instant.now();
+        double[] weights = new double[chapters.size()];
+        double totalWeight = 0.0;
+        for (int i = 0; i < chapters.size(); i++) {
+            Instant lastView = chapters.get(i).lastView();
+            long ageDays = lastView == null ? 0 : Math.max(0, Duration.between(lastView, now).toDays());
+            weights[i] = 1.0 + ageDays;
+            totalWeight += weights[i];
+        }
+        double roll = ThreadLocalRandom.current().nextDouble(totalWeight);
+        for (int i = 0; i < weights.length; i++) {
+            roll -= weights[i];
+            if (roll <= 0) {
+                return chapters.get(i).id();
+            }
+        }
+        return chapters.get(chapters.size() - 1).id();
     }
 
     public record DiscoverResult(Chapter chapter, long score) {}
