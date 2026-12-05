@@ -1,6 +1,7 @@
 package dev.tr7zw.mango2j.service;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,6 +19,20 @@ public interface ChapterWrapper extends AutoCloseable {
     InputStream getFile(String name) throws FileNotFoundException;
     Instant getLastModified();
     Long getFileSize();
+    /**
+     * Returns the backing file for an entry if it is randomly accessible
+     * (e.g. a plain file on disk), or null if the content only exists
+     * sequentially inside an archive (zip).
+     */
+    default File resolveFile(int id) throws IOException {
+        return null;
+    }
+    /**
+     * Length in bytes of the entry with the given id, or -1 if unknown.
+     */
+    default long getFileLength(int id) {
+        return -1;
+    }
     default byte[] getBytes(int id) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try(InputStream in = getInputStream(id)){
