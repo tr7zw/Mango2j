@@ -3,6 +3,12 @@ package dev.tr7zw.mango2j.jobs;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -13,6 +19,7 @@ import org.springframework.stereotype.Component;
 import dev.tr7zw.mango2j.Settings;
 import dev.tr7zw.mango2j.db.Chapter;
 import dev.tr7zw.mango2j.db.ChapterEmbeddingRepository;
+import dev.tr7zw.mango2j.db.ChapterRef;
 import dev.tr7zw.mango2j.db.ChapterRepository;
 import dev.tr7zw.mango2j.db.Title;
 import dev.tr7zw.mango2j.db.TitleRepository;
@@ -128,28 +135,46 @@ public class FileScanner implements DisposableBean {
     }
 
     private void deleteRemovedChapters() {
-        chapterRepo.findAll().forEach(dbChapter -> {
+        List<Integer> removedIds = new ArrayList<>();
+        for (ChapterRef ref : chapterRepo.findAllChapterRefs()) {
             if (cancel)
                 return;
-            File f = new File(dbChapter.getFullPath());
-            if (!f.exists() || (dbChapter.getPageCount() != null && dbChapter.getPageCount() == 0)) {
-                chapterEmbeddingRepo.findByChapterId(dbChapter.getId()).ifPresent(chapterEmbeddingRepo::delete);
-                chapterRepo.delete(dbChapter);
+            File f = new File(ref.fullPath());
+            if (!f.exists() || (ref.pageCount() != null && ref.pageCount() == 0)) {
+                removedIds.add(ref.id());
                 log.info("Deleted " + f);
             }
-        });
+        }
+        if (!removedIds.isEmpty()) {
+            chapterEmbeddingRepo.deleteByChapterIdIn(removedIds);
+            chapterRepo.deleteAllById(removedIds);
+        }
     }
     
     private void deleteEmptyTitles() {
-        titleRepo.findAll().forEach(dbTitle -> {
+        Map<String, Integer> chapterCountByParentPath = new HashMap<>();
+        for (ChapterRef ref : chapterRepo.findAllChapterRefs()) {
+            if (ref.path() != null) {
+                chapterCountByParentPath.merge(ref.path(), 1, Integer::sum);
+            }
+        }
+        List<Title> allTitles = titleRepo.findAll();
+        Set<String> parentPathsWithChildTitles = new HashSet<>();
+        for (Title t : allTitles) {
+            if (t.getPath() != null) {
+                parentPathsWithChildTitles.add(t.getPath());
+            }
+        }
+        for (Title dbTitle : allTitles) {
             if (cancel)
                 return;
-            if (chapterRepo.findByPath(dbTitle.getFullPath()).isEmpty() && titleRepo.findByPath(dbTitle.getFullPath()).isEmpty()) {
+            if (chapterCountByParentPath.getOrDefault(dbTitle.getFullPath(), 0) == 0
+                    && !parentPathsWithChildTitles.contains(dbTitle.getFullPath())) {
                 File f = new File(dbTitle.getFullPath());
                 titleRepo.delete(dbTitle);
                 log.info("Deleted " + f);
             }
-        });
+        }
     }
 
 

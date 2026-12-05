@@ -122,7 +122,7 @@ public class InternalTaskService {
     }
 
     public long countByStatus(InternalTaskStatus status) {
-        return latest().stream().filter(t -> t.getStatus() == status).count();
+        return taskRepository.countByStatus(status);
     }
 
     public String getRunningStatusText() {

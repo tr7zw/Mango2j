@@ -32,7 +32,7 @@ public class TitleAnalyser implements DisposableBean {
     }
 
     public int getPlannedCount() {
-        return titleRepo.findAll().size();
+        return (int) titleRepo.count();
     }
 
     public void executeLongRunningTask(JobProgressListener listener) {

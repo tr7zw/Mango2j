@@ -369,12 +369,14 @@ public class LibraryController {
         model.addAttribute("scanStatus", statusUtil.getScanStatus());
 
         List<Chapter> allChapters = chapterRepo.findAll();
+        Map<Integer, float[]> embeddingVectors = loadEmbeddingVectors(allChapters);
         List<Chapter> viewedChapters = allChapters.stream()
                 .filter(c -> c.getViews() != null && c.getViews() > 0)
-                .filter(c -> hasEmbedding(c))
+                .filter(c -> {
+                    float[] vector = embeddingVectors.get(c.getId());
+                    return vector != null && vector.length > 0;
+                })
                 .toList();
-
-        Map<Integer, float[]> embeddingVectors = loadEmbeddingVectors(allChapters);
         float[] profileVector = buildUserProfileVector(viewedChapters, embeddingVectors);
         List<DiscoverVectorResult> results = new ArrayList<>();
 
@@ -458,20 +460,6 @@ public class LibraryController {
         return normalizeVector(weightedSum);
     }
 
-    private boolean hasEmbedding(Chapter chapter) {
-        return chapterEmbeddingRepo.findByChapterId(chapter.getId()).map(ChapterEmbedding::getVectorBytes).filter(bytes -> bytes != null && bytes.length > 0).isPresent();
-    }
-
-    private float[] getEmbeddingVector(Chapter chapter) {
-        if (chapter == null) {
-            return new float[0];
-        }
-        return chapterEmbeddingRepo.findByChapterId(chapter.getId())
-                .map(ChapterEmbedding::getVectorBytes)
-                .map(EmbeddingSearchUtil::fromBytes)
-                .orElseGet(() -> new float[0]);
-    }
-
     private float[] normalizeVector(float[] vector) {
         if (vector == null || vector.length == 0) {
             return new float[0];
@@ -521,10 +509,11 @@ public class LibraryController {
                 // Semantic search: lexical TF-IDF similarity.
                 List<Chapter> allChapters = chapterRepo.findAll();
                 Map<String, Integer> documentFrequency = getDocumentFrequency(allChapters);
+                Map<String, Double> queryVector = SimilarityUtil.toVector(query, allChapters.size(), documentFrequency);
                 chapters = allChapters.stream()
                         .map(c -> new AbstractMap.SimpleEntry<>(c,
                                 SimilarityUtil.cosineSimilarity(
-                                        SimilarityUtil.toVector(query, allChapters.size(), documentFrequency),
+                                        queryVector,
                                         SimilarityUtil.toVector(c.getDescription(), allChapters.size(), documentFrequency)
                                 )))
                         .filter(e -> e.getValue() > 0.1)
@@ -608,20 +597,32 @@ public class LibraryController {
 
     private Map<Integer, Integer> generateThumbnails(List<Title> titles) {
         Map<Integer, Integer> map = new HashMap<>();
-        titles.forEach(t -> map.put(t.getId(), findThumbnail(t)));
+        if (titles.isEmpty()) {
+            return map;
+        }
+        Map<String, Integer> thumbChapterIdByPath = new HashMap<>();
+        for (ChapterThumbRef ref : chapterRepo.findThumbRefs()) {
+            thumbChapterIdByPath.putIfAbsent(ref.path(), ref.id());
+        }
+        Map<String, List<Title>> childTitlesByPath = new HashMap<>();
+        for (Title t : titleRepo.findAll()) {
+            childTitlesByPath.computeIfAbsent(t.getPath(), k -> new ArrayList<>()).add(t);
+        }
+        for (Title t : titles) {
+            map.put(t.getId(), findThumbnail(t, thumbChapterIdByPath, childTitlesByPath));
+        }
         return map;
     }
 
-    private Integer findThumbnail(Title title) {
-        Optional<Chapter> chapter = chapterRepo.findByPath(title.getFullPath()).stream()
-                .filter(c -> c.getThumbnail() != null).findAny();
-        if (chapter.isPresent()) {
-            return chapter.get().getId();
+    private Integer findThumbnail(Title title, Map<String, Integer> thumbChapterIdByPath, Map<String, List<Title>> childTitlesByPath) {
+        Integer id = thumbChapterIdByPath.get(title.getFullPath());
+        if (id != null) {
+            return id;
         }
-        for (Title other : titleRepo.findByPath(title.getFullPath())) {
-            Integer id = findThumbnail(other);
-            if (id != null) {
-                return id;
+        for (Title child : childTitlesByPath.getOrDefault(title.getFullPath(), Collections.emptyList())) {
+            Integer found = findThumbnail(child, thumbChapterIdByPath, childTitlesByPath);
+            if (found != null) {
+                return found;
             }
         }
         return null;

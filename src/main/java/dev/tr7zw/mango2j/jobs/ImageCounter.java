@@ -37,7 +37,7 @@ public class ImageCounter implements DisposableBean {
     }
 
     public int getPlannedCount() {
-        return chapterRepo.findAll().size();
+        return (int) chapterRepo.count();
     }
 
     public void executeLongRunningTask(JobProgressListener listener) {
@@ -76,7 +76,7 @@ public class ImageCounter implements DisposableBean {
                 Integer size = chapterWrapper.getFilesTyped().size();
                 Integer old = chapter.getPageCount();
                 if (!Objects.equals(size, old) || chapter.getViews() == null) {
-                    chapter.setPageCount(chapterWrapper.getFilesTyped().size());
+                    chapter.setPageCount(size);
                     if (chapter.getViews() == null) {
                         chapter.setViews(0);
                     }
