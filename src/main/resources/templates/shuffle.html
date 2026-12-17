@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html class="reader-bg dark" xmlns:th="http://www.thymeleaf.org">
+  <head>
+    <div th:with="page='Shuffle'"></div>
+    <th:block th:insert="~{head}"></th:block>
+  </head>
+
+  <body class="bg-black text-on-surface font-body overflow-hidden">
+    <main class="fixed inset-0 flex items-center justify-center bg-black">
+      <img id="shuffle-img" class="max-w-full max-h-full object-contain hidden" alt="" />
+      <video id="shuffle-video" class="max-w-full max-h-full object-contain hidden" playsinline></video>
+      <p id="shuffle-empty" class="hidden text-on-surface-variant">Nothing to show.</p>
+    </main>
+
+    <div class="fixed top-0 left-0 right-0 p-3 flex items-center gap-2 z-10 bg-gradient-to-b from-black/70 to-transparent">
+      <a th:href="@{${exit_url}}" class="px-4 py-2 bg-surface-container-high/80 text-on-surface font-bold rounded text-sm hover:bg-surface-container-highest">Exit</a>
+      <button id="shuffle-skip" class="px-4 py-2 bg-primary text-on-primary font-bold rounded text-sm hover:bg-primary-container">Skip</button>
+      <button id="shuffle-mute" class="px-3 py-2 bg-surface-container-high/80 text-on-surface rounded text-sm hover:bg-surface-container-highest flex items-center" title="Mute/Unmute">
+        <span id="shuffle-mute-icon" class="material-symbols-outlined">volume_up</span>
+      </button>
+      <button id="shuffle-open" class="px-4 py-2 bg-surface-container-high/80 text-on-surface font-bold rounded text-sm hover:bg-surface-container-highest">Open Chapter</button>
+      <span class="ml-2 text-sm text-on-surface/70 truncate" th:text="'Shuffle: ' + ${shuffleName}"></span>
+      <span id="shuffle-current" class="ml-auto text-xs text-on-surface/60 truncate"></span>
+    </div>
+
+    <script th:inline="javascript">
+      setTheme();
+
+      const apiUrl = [[${apiUrl}]];
+      const IMAGE_MS = 3000;
+      const MAX_HISTORY = 1000;
+      const playHistory = [];
+      const img = document.getElementById('shuffle-img');
+      const video = document.getElementById('shuffle-video');
+      const empty = document.getElementById('shuffle-empty');
+      const label = document.getElementById('shuffle-current');
+      let current = null;
+      let queued = null;
+      let timer = null;
+      let token = 0;
+      let muted = localStorage.getItem('shuffleMuted') === 'true';
+
+      function setMuted(value) {
+        muted = value;
+        video.muted = value;
+        localStorage.setItem('shuffleMuted', value);
+        document.getElementById('shuffle-mute-icon').textContent = value ? 'volume_off' : 'volume_up';
+      }
+      setMuted(muted);
+
+      async function fetchItem() {
+        try {
+          const res = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(playHistory),
+            cache: 'no-store'
+          });
+          if (res.status !== 200) return null;
+          const item = await res.json();
+          playHistory.push(item.chapterId + ':' + item.itemId);
+          if (playHistory.length > MAX_HISTORY) playHistory.shift();
+          return item;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function srcOf(item) {
+        return (item.type === 'VIDEO' ? '/video/' : '/image/') + item.chapterId + '/' + item.itemId;
+      }
+
+      // Warm the browser cache with the next image so the switch is instant
+      function prefetch() {
+        queued = fetchItem().then(item => {
+          if (item && item.type !== 'VIDEO') new Image().src = srcOf(item);
+          return item;
+        });
+      }
+
+      async function next() {
+        const myToken = ++token;
+        clearTimeout(timer);
+        const item = await (queued || fetchItem());
+        queued = null;
+        if (myToken !== token) return;
+        if (!item) {
+          empty.classList.remove('hidden');
+          return;
+        }
+        show(item, myToken);
+        prefetch();
+      }
+
+      function show(item, myToken) {
+        current = item;
+        label.textContent = item.chapterName;
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        if (item.type === 'VIDEO') {
+          img.classList.add('hidden');
+          video.classList.remove('hidden');
+          video.onended = () => { if (myToken === token) next(); };
+          video.onerror = () => { if (myToken === token) next(); };
+          video.muted = muted;
+          video.src = srcOf(item);
+          video.play().catch(() => {
+            // autoplay with sound is blocked until the user interacts with the page; fall back to muted
+            if (myToken !== token) return;
+            setMuted(true);
+            video.play().catch(() => { if (myToken === token) next(); });
+          });
+        } else {
+          video.classList.add('hidden');
+          img.classList.remove('hidden');
+          img.onerror = () => { if (myToken === token) next(); };
+          img.onload = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { if (myToken === token) next(); }, IMAGE_MS);
+          };
+          img.src = srcOf(item);
+        }
+      }
+
+      document.getElementById('shuffle-mute').onclick = () => {
+        setMuted(!muted);
+        if (!muted && video.paused && !video.classList.contains('hidden')) video.play().catch(() => {});
+      };
+      document.getElementById('shuffle-skip').onclick = next;
+      document.getElementById('shuffle-open').onclick = () => {
+        if (current) window.location.href = '/reader/' + current.chapterId;
+      };
+      document.addEventListener('keydown', e => {
+        if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
+      });
+
+      next();
+    </script>
+  </body>
+</html>

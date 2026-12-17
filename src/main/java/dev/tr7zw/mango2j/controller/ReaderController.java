@@ -215,6 +215,9 @@ public class ReaderController {
                             <a href="/reader/%d" class="block w-full px-4 py-2 bg-primary text-on-primary font-bold rounded text-sm text-center transition-all hover:bg-primary-container">
                                 Open Chapter
                             </a>
+                            <a href="/shuffle/chapter/%d" class="block w-full px-4 py-2 bg-secondary text-on-secondary font-bold rounded text-sm text-center transition-all hover:opacity-90">
+                                Shuffle Chapter
+                            </a>
                             <button onclick="document.getElementById('chapter-info-modal').remove()" class="w-full px-4 py-2 bg-surface-container-high text-on-surface font-bold rounded text-sm transition-all hover:bg-surface-container-highest">
                                 Close
                             </button>
@@ -233,6 +236,7 @@ public class ReaderController {
             chapter.getFileSize() != null ? String.format("<div><p class=\"text-xs font-bold text-on-surface/60 uppercase tracking-widest mb-1\">File Size</p><p class=\"text-sm text-on-surface/80\">%s</p></div>", FormatUtil.formatFileSize(chapter.getFileSize())) : "",
             chapter.getDescription() != null ? String.format("<div><p class=\"text-xs font-bold text-on-surface/60 uppercase tracking-widest mb-1\">Description</p><p class=\"text-sm text-on-surface/80 whitespace-pre-wrap break-words\">%s</p></div>", FormatUtil.escapeHtml(chapter.getDescription())) : "",
             similarChaptersHtml,
+            chapter.getId(),
             chapter.getId()
         );
 
