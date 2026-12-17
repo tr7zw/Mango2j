@@ -682,6 +682,9 @@ public class LibraryController {
                             <a href="/library/%d" class="block w-full px-4 py-2 bg-primary text-on-primary font-bold rounded text-sm text-center transition-all hover:bg-primary-container">
                                 Open Collection
                             </a>
+                            <a href="/shuffle/title/%d" class="block w-full px-4 py-2 bg-secondary text-on-secondary font-bold rounded text-sm text-center transition-all hover:opacity-90">
+                                Shuffle Collection
+                            </a>
                             <button onclick="document.getElementById('title-info-modal').remove()" class="w-full px-4 py-2 bg-surface-container-high text-on-surface font-bold rounded text-sm transition-all hover:bg-surface-container-highest">
                                 Close
                             </button>
@@ -696,6 +699,7 @@ public class LibraryController {
             title.getChapterCount() != null ? title.getChapterCount() : 0,
             title.getFileSize() != null ? FormatUtil.formatFileSize(title.getFileSize()) : "0 B",
             title.getNewestChapterTime() != null ? String.format("<div><p class=\"text-xs font-bold text-on-surface/60 uppercase tracking-widest mb-1\">Newest Chapter</p><p class=\"text-sm text-on-surface/80\">%s</p></div>", FormatUtil.escapeHtml(DateFormatUtil.formatTimeAgo(title.getNewestChapterTime()))) : "",
+            title.getId(),
             title.getId()
         );
 
